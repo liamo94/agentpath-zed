@@ -20,27 +20,60 @@ Zed extensions can add languages, themes, snippets, debuggers and MCP servers. T
 
 The tasks run in a hidden terminal, so pressing the shortcut doesn't open a terminal. They use `/bin/sh` rather than your own shell, so your shell's startup files don't slow down every copy.
 
-## Install
+## Set up
+
+Agent Path isn't in Zed's extension store, because the store only takes extensions. You set it up from a terminal instead, and it takes about a minute. You need macOS or Linux and `git`. See [Requirements](#requirements).
+
+1. Download Agent Path, somewhere you'll keep it:
+
+   ```sh
+   git clone https://github.com/liamo94/agentpath-zed.git
+   cd agentpath-zed
+   ```
+
+2. Run the installer:
+
+   ```sh
+   sh install.sh
+   ```
+
+3. In Zed, open a project, select a few lines and press `⌃⌥C` (`Ctrl+Alt+C` on Linux). Paste into your agent, and you should see something like `@src/app.ts lines 14-16`. You don't need to restart Zed.
+
+### What the installer changes
+
+1. It copies `bin/agentpath` to `~/.local/bin/agentpath`.
+2. It adds two tasks, Copy Agent Path and Copy Agent Path with Code, to `~/.config/zed/tasks.json`. On a Mac with [pockagent](#pockagent) it adds a third, Send to pockagent.
+3. It adds the shortcuts to `~/.config/zed/keymap.json`.
+
+It creates those files if you don't have them. If you do, it adds its entries at the top, between `// agentpath:begin` and `// agentpath:end` comments, and leaves the rest alone. The first time, it saves a copy of each original as `tasks.json.before-agentpath` and `keymap.json.before-agentpath`.
+
+Options: `--bin-dir DIR` installs the script somewhere other than `~/.local/bin`. `--zed-dir DIR` uses a Zed config folder other than `~/.config/zed`.
+
+### If nothing happens
+
+1. **Run the task by hand.** In Zed, open the command palette, run `task: spawn` and pick Copy Agent Path.
+   - If that works, the shortcut is the problem. Check that `~/.config/zed/keymap.json` has the `agentpath:begin` block, and that none of your own bindings use the same keys.
+   - If it doesn't, carry on below.
+2. **Look for a notification.** Agent Path reports errors as system notifications, because its terminal is hidden. On a Mac, allow notifications from Script Editor in System Settings → Notifications, since that's what shows them.
+3. **Check the file is saved somewhere.** A new, never-saved buffer has no path to copy.
+
+### Update
 
 ```sh
+cd agentpath-zed
+git pull
 sh install.sh
 ```
 
-This does three things:
+Running the installer again replaces its own entries rather than adding new ones.
 
-1. Copies `bin/agentpath` to `~/.local/bin/agentpath`.
-2. Adds the tasks to `~/.config/zed/tasks.json`.
-3. Adds the keybindings to `~/.config/zed/keymap.json`.
-
-It creates those files if they don't exist. If they do, it adds its entries at the top, between `// agentpath:begin` and `// agentpath:end` comments, and saves a copy of the original as `*.before-agentpath`. Zed picks up the changes without a restart.
-
-Running it again updates the installed copy. To remove everything:
+### Uninstall
 
 ```sh
 sh install.sh --uninstall
 ```
 
-Options: `--bin-dir DIR` installs the script somewhere other than `~/.local/bin`. `--zed-dir DIR` uses a Zed config folder other than `~/.config/zed`.
+This removes the script, the tasks and the shortcuts, and leaves the rest of your Zed settings as they were.
 
 ## Use it
 
