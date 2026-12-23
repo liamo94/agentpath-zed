@@ -48,6 +48,9 @@ printf 'notes\n' >"$REPO/docs/release notes.md"
 printf 'hi\n' >"$REPO/README.md"
 
 F=$REPO/src/auth/session.ts
+# Real text from the file: Agent Path checks the selection is where Zed says it is.
+SEL45="login(user: string): number {${nl}    const"
+SEL46="login(user: string): number {${nl}    const token = sign(user);${nl}    return"
 FILE="ZED_FILE=$F ZED_RELATIVE_FILE=src/auth/session.ts ZED_WORKTREE_ROOT=$REPO ZED_FILENAME=session.ts ZED_LANGUAGE=TypeScript"
 
 # Plain references
@@ -73,9 +76,9 @@ check "never quote" '@docs/release notes.md' "ZED_FILE=$REPO/docs/release notes.
   "ZED_RELATIVE_FILE=docs/release notes.md" ZED_ROW=1 AGENTPATH_PATH_QUOTING=never "$BIN" --print
 
 # Templates
-check "github anchors" "@src/auth/session.ts#L4-5" $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=a${nl}b" \
+check "github anchors" "@src/auth/session.ts#L4-5" $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=$SEL45" \
   "AGENTPATH_FORMAT_MULTI_LINE=@{path}#L{start}-{end}" "$BIN" --print
-check "unknown variables stay" "{pth}:4 session.ts repo" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=a \
+check "unknown variables stay" "{pth}:4 session.ts repo" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login \
   "AGENTPATH_FORMAT_SINGLE_LINE={pth}:{line} {fileName} {workspace}" "$BIN" --print
 check "ampersands and backslashes" 'a & b \1 src/auth/session.ts' $FILE ZED_ROW=1 \
   'AGENTPATH_FORMAT_NO_SELECTION=a & b \1 {path}' "$BIN" --print
@@ -92,7 +95,7 @@ check "with code" "@src/auth/session.ts lines 10-12
 export function isExpired(session: Session): boolean {
   return session.expiresAt < Date.now();
 }
-\`\`\`" $FILE ZED_ROW=10 "ZED_SELECTED_TEXT=isExpired(session: Session): boolean {${nl}  return${nl}}" \
+\`\`\`" $FILE ZED_ROW=10 "ZED_SELECTED_TEXT=isExpired(session: Session): boolean {${nl}  return session.expiresAt < Date.now();${nl}}" \
   "$BIN" code --print
 check "snippet setting" "@src/auth/session.ts line 1
 \`\`\`typescript
@@ -105,13 +108,13 @@ export class AuthService {
   login(user: string): number {
     const token = sign(user);
 ... (3 more lines)
-\`\`\`" $FILE ZED_ROW=3 "ZED_SELECTED_TEXT=export${nl}${nl}${nl}${nl}${nl}}" AGENTPATH_SNIPPET_MAX_LINES=3 \
+\`\`\`" $FILE ZED_ROW=3 "ZED_SELECTED_TEXT=export class AuthService {${nl}  $SEL46 token.length;${nl}  }${nl}}" AGENTPATH_SNIPPET_MAX_LINES=3 \
   "$BIN" code --print
 check "one more line" "@src/auth/session.ts lines 1-2
 \`\`\`typescript
 import { Session } from './types';
 ... (1 more line)
-\`\`\`" $FILE ZED_ROW=1 "ZED_SELECTED_TEXT=import${nl}x" AGENTPATH_SNIPPET_MAX_LINES=1 "$BIN" code --print
+\`\`\`" $FILE ZED_ROW=1 "ZED_SELECTED_TEXT=import { Session } from './types';${nl}${nl}" AGENTPATH_SNIPPET_MAX_LINES=1 "$BIN" code --print
 check "fence longer than backticks inside" "@docs/fences.md lines 2-4
 \`\`\`\`markdown
 \`\`\`js
@@ -125,13 +128,13 @@ one
 two
 \`\`\`" "ZED_FILE=$REPO/src/crlf.txt" ZED_RELATIVE_FILE=src/crlf.txt "ZED_LANGUAGE=Plain Text" ZED_ROW=1 \
   "ZED_SELECTED_TEXT=one${nl}two" "$BIN" code --print
-check "language ids" '```cpp' $FILE ZED_ROW=1 ZED_SELECTED_TEXT=x ZED_LANGUAGE=C++ \
+check "language ids" '```cpp' $FILE ZED_ROW=1 ZED_SELECTED_TEXT=import ZED_LANGUAGE=C++ \
   "AGENTPATH_FORMAT_SINGLE_LINE={fence}{language}" "$BIN" --print
-check "shell language" 'bash' $FILE ZED_ROW=1 ZED_SELECTED_TEXT=x "ZED_LANGUAGE=Shell Script" \
+check "shell language" 'bash' $FILE ZED_ROW=1 ZED_SELECTED_TEXT=import "ZED_LANGUAGE=Shell Script" \
   "AGENTPATH_FORMAT_SINGLE_LINE={language}" "$BIN" --print
 
 # pockagent
-check "pockagent preset" "@src/auth/session.ts:4-5" $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=a${nl}b" \
+check "pockagent preset" "@src/auth/session.ts:4-5" $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=$SEL45" \
   AGENTPATH_PRESET=pockagent "$BIN" --print
 check "preset keeps your template" "@src/auth/session.ts" $FILE ZED_ROW=1 AGENTPATH_PRESET=pockagent \
   "AGENTPATH_FORMAT_NO_SELECTION=@{path}" "$BIN" --print
@@ -140,11 +143,32 @@ check "mention of a bare file" "@./README.md" "ZED_FILE=$REPO/README.md" ZED_REL
 check "mention with a space" '@"docs/release notes.md:1"' "ZED_FILE=$REPO/docs/release notes.md" \
   "ZED_RELATIVE_FILE=docs/release notes.md" ZED_ROW=1 ZED_SELECTED_TEXT=n AGENTPATH_PRESET=pockagent \
   "$BIN" --print
-check "pockagent link" "pockagent://ask?q=%40%2Fw%2Fs%C3%A9.ts%3A4&model=anthropic%2Fclaude&folder=%2Fw" \
+check "pockagent link" "pockagent://ask?q=%40%2Fw%2Fs%C3%A9.ts%3A4%0A%0A&model=anthropic%2Fclaude&folder=%2Fw" \
   ZED_FILE=/w/sé.ts ZED_RELATIVE_FILE=sé.ts ZED_WORKTREE_ROOT=/w ZED_ROW=4 ZED_SELECTED_TEXT=x \
   AGENTPATH_POCKAGENT_MODEL=anthropic/claude AGENTPATH_SNIPPET=1 "$BIN" pockagent --print
-check "pockagent link without folder" "pockagent://ask?q=%40%2Fw%2Fa.ts" ZED_FILE=/w/a.ts ZED_WORKTREE_ROOT=/w \
+check "pockagent link without folder" "pockagent://ask?q=%40%2Fw%2Fa.ts%0A%0A" ZED_FILE=/w/a.ts ZED_WORKTREE_ROOT=/w \
   ZED_ROW=1 AGENTPATH_POCKAGENT_LINK_FOLDER=false "$BIN" pockagent --print
+
+LONG="ZED_FILE=/w/a.ts ZED_WORKTREE_ROOT=/w ZED_ROW=1 ZED_SELECTED_TEXT=x ZED_SYMBOL=s AGENTPATH_SYMBOL=1"
+check "long text for pockagent is copied" "pockagent://ask?q=&folder=%2Fw" $LONG \
+  "AGENTPATH_SYMBOL_FORMAT= $(printf '%020000d' 0)" sh -c '"$0" pockagent --print | head -n 1' "$BIN"
+check "long text follows the link" "@/w/a.ts:1 000 20011" $LONG "AGENTPATH_SYMBOL_FORMAT= $(printf '%020000d' 0)" \
+  sh -c '"$0" pockagent --print | sed 1d | { IFS= read -r l; echo "$(echo "$l" | cut -c1-14) ${#l}"; }' "$BIN"
+
+# Formatting on save can move the selection after Zed has recorded where it was.
+check "moved down" "@src/auth/session.ts line 11" $FILE ZED_ROW=8 "ZED_SELECTED_TEXT=return session.expiresAt" \
+  "$BIN" --print
+check "moved up, several lines" "@src/auth/session.ts lines 4-6" $FILE ZED_ROW=7 "ZED_SELECTED_TEXT=$SEL46" \
+  "$BIN" --print
+check "nearest match wins" "@src/auth/session.ts line 6" $FILE ZED_ROW=7 ZED_SELECTED_TEXT=return "$BIN" --print
+check "whole lines at the end of the file" "@src/auth/session.ts lines 11-12" $FILE ZED_ROW=11 \
+  "ZED_SELECTED_TEXT=  return session.expiresAt < Date.now();${nl}}${nl}" "$BIN" --print
+check "selection gone" \
+  "agentpath: The file changed when Zed saved it, so the selection moved. Select the code and copy again." \
+  $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=not in the file" "$BIN" --print
+
+check "newline at the end of a template" "2" $FILE ZED_ROW=1 "AGENTPATH_FORMAT_NO_SELECTION=@{path}${nl}" \
+  sh -c '"$0" --print | awk "END { print NR }"' "$BIN"
 
 check "no file" "agentpath: No file to reference. Run Agent Path from an editor showing a saved file." \
   "$BIN" --print
@@ -156,32 +180,32 @@ git -C "$REPO" -c user.name=t -c user.email=t@t commit -q -m init
 SHA=$(git -C "$REPO" rev-parse HEAD)
 SHORT=$(printf %s "$SHA" | cut -c1-7)
 
-check "git" "@src/auth/session.ts line 4 (branch: main, commit: $SHORT)" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=x \
+check "git" "@src/auth/session.ts line 4 (branch: main, commit: $SHORT)" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login \
   AGENTPATH_GIT=1 "$BIN" --print
 check "git in a template" "@src/auth/session.ts @ $SHORT" $FILE ZED_ROW=1 \
   "AGENTPATH_FORMAT_NO_SELECTION=@{path} @ {shortCommit}" "$BIN" --print
-check "no remote, no permalink" "@src/auth/session.ts line 4" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=x \
+check "no remote, no permalink" "@src/auth/session.ts line 4" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login \
   AGENTPATH_PERMALINK=1 "$BIN" --print
 
 git -C "$REPO" remote add origin git@github.com:liamo94/demo.git
 check "github permalink" "@src/auth/session.ts lines 4-6
 https://github.com/liamo94/demo/blob/$SHA/src/auth/session.ts#L4-L6" $FILE ZED_ROW=4 \
-  "ZED_SELECTED_TEXT=a${nl}b${nl}c" AGENTPATH_PERMALINK=1 "$BIN" --print
+  "ZED_SELECTED_TEXT=$SEL46" AGENTPATH_PERMALINK=1 "$BIN" --print
 check "permalink of a file" "https://github.com/liamo94/demo/blob/$SHA/docs/release%20notes.md" \
   "ZED_FILE=$REPO/docs/release notes.md" ZED_ROW=1 "AGENTPATH_FORMAT_NO_SELECTION={permalink}" "$BIN" --print
 
 git -C "$REPO" remote set-url origin https://gitlab.example.com:8443/group/sub/demo.git/
 check "gitlab permalink" "https://gitlab.example.com:8443/group/sub/demo/-/blob/$SHA/src/auth/session.ts#L4-6" \
-  $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=a${nl}b${nl}c" "AGENTPATH_FORMAT_MULTI_LINE={permalink}" "$BIN" --print
+  $FILE ZED_ROW=4 "ZED_SELECTED_TEXT=$SEL46" "AGENTPATH_FORMAT_MULTI_LINE={permalink}" "$BIN" --print
 
 git -C "$REPO" remote set-url origin ssh://git@bitbucket.org:22/team/demo.git
 check "bitbucket permalink" "https://bitbucket.org/team/demo/src/$SHA/src/auth/session.ts#lines-4" \
-  $FILE ZED_ROW=4 ZED_SELECTED_TEXT=x "AGENTPATH_FORMAT_SINGLE_LINE={permalink}" "$BIN" --print
+  $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login "AGENTPATH_FORMAT_SINGLE_LINE={permalink}" "$BIN" --print
 
 git -C "$REPO" remote add upstream https://github.com/other/demo
 git -C "$REPO" config branch.main.remote upstream
 check "upstream remote wins" "https://github.com/other/demo/blob/$SHA/src/auth/session.ts#L4" \
-  $FILE ZED_ROW=4 ZED_SELECTED_TEXT=x "AGENTPATH_FORMAT_SINGLE_LINE={permalink}" "$BIN" --print
+  $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login "AGENTPATH_FORMAT_SINGLE_LINE={permalink}" "$BIN" --print
 
 # Two separate changes, one near the top and one near the bottom.
 sed -i.bak -e 's/import { Session }/import { Session, Token }/' -e 's/Date.now()/now()/' "$F" && rm "$F.bak"
@@ -198,7 +222,7 @@ ${sp}
 +  return session.expiresAt < now();
  }
 \`\`\`" $FILE ZED_ROW=11 ZED_SELECTED_TEXT=x AGENTPATH_DIFF=1 "$BIN" --print
-check "diff away from the selection" "@src/auth/session.ts line 6" $FILE ZED_ROW=6 ZED_SELECTED_TEXT=x \
+check "diff away from the selection" "@src/auth/session.ts line 6" $FILE ZED_ROW=6 ZED_SELECTED_TEXT=token \
   AGENTPATH_DIFF=1 "$BIN" --print
 check "whole file diff" "2" $FILE ZED_ROW=1 "AGENTPATH_FORMAT_NO_SELECTION={diff}" sh -c '"$0" --print | grep -c "^@@"' "$BIN"
 

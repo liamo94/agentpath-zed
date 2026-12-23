@@ -18,7 +18,7 @@ Zed extensions can add languages, themes, snippets, debuggers and MCP servers. T
 - **Two Zed tasks**, which run the script with the file and selection Zed passes to every task.
 - **Two keybindings**, which run the tasks.
 
-The tasks run in a hidden terminal, so pressing the shortcut doesn't open a terminal.
+The tasks run in a hidden terminal, so pressing the shortcut doesn't open a terminal. They use `/bin/sh` rather than your own shell, so your shell's startup files don't slow down every copy.
 
 ## Install
 
@@ -69,7 +69,7 @@ export function isExpired(session: Session): boolean {
 ```
 ````
 
-The tasks save the file before copying. Agents read files from disk, so without the save the line numbers could point at different code than you selected.
+The tasks save the file before copying. Agents read files from disk, so without the save the line numbers could point at different code than you selected. If saving reformats the file and moves the code you selected, Agent Path finds where it went. If the code itself changed, it asks you to copy again.
 
 ### Shortcuts
 
@@ -100,7 +100,7 @@ To apply a setting to both tasks at once, put it in `terminal.env` in Zed's `set
 
 | Variable                       | Default                       | Options                                                  |
 | ------------------------------ | ----------------------------- | -------------------------------------------------------- |
-| `AGENTPATH_FORMAT_NO_SELECTION`| `@{path}`                     |                                                          |
+| `AGENTPATH_FORMAT_NO_SELECTION` | `@{path}`                    |                                                          |
 | `AGENTPATH_FORMAT_SINGLE_LINE` | `@{path} line {line}`         |                                                          |
 | `AGENTPATH_FORMAT_MULTI_LINE`  | `@{path} lines {start}-{end}` |                                                          |
 | `AGENTPATH_PATH_STYLE`         | `relative`                    | `relative` to the project folder, or `absolute`          |
@@ -165,7 +165,9 @@ Some alternatives to the default format:
 
 ## pockagent
 
-On a Mac, the installer also adds a **Send to pockagent** task. It opens a new [pockagent](https://pockagent.com) chat with the reference in the composer, linked to the project folder. It has no shortcut. Run it from the task picker, or bind it:
+On a Mac with [pockagent](https://pockagent.com) installed, the installer also adds a **Send to pockagent** task. It opens a new pockagent chat with the reference in the composer, linked to the project folder. If the text is too long for a pockagent link, it copies the text instead and opens an empty chat for you to paste into. If you install pockagent later, run `sh install.sh` again to add the task.
+
+The task has no shortcut. Run it from the task picker, or bind it:
 
 ```jsonc
 "ctrl-alt-p": ["task::Spawn", { "task_name": "Send to pockagent" }]
@@ -173,15 +175,17 @@ On a Mac, the installer also adds a **Send to pockagent** task. It opens a new [
 
 `AGENTPATH_POCKAGENT_MODEL` picks the model, such as `anthropic/claude-sonnet-5-5`. Set `AGENTPATH_POCKAGENT_LINK_FOLDER` to `false` to start the chat unlinked.
 
-## What's different from the VS Code version
+## Limits
 
-Zed passes tasks the file, the newest selection and a few other details. Agent Path for Zed can't do anything that needs more than that:
+Zed passes tasks the file, the newest selection and a few other details, so Agent Path for Zed can't do everything the VS Code version does:
 
 - **One selection.** With multiple cursors, only the newest selection is copied.
 - **No errors and warnings.** Tasks can't see diagnostics.
 - **Editor only.** There's no right-click menu in the project panel or on tabs. Zed's own **Copy Relative Path** covers files there.
 - **No notebooks, and no Ask pockagent.**
 - **The symbol is a short name.** You get `login`, not `AuthService.login`.
+- **Blank selections count as no selection.** Zed doesn't pass on a selection of only spaces and blank lines, so you get a reference to the whole file.
+- **Very large selections do nothing.** Zed passes the selected text in an environment variable, and macOS and Linux refuse to start a program with about 1 MB or more of those. The task never starts, so there's no error either.
 
 ## Zed's built-in options
 
@@ -194,16 +198,21 @@ Agent Path is for when you want the `@path lines 14-16` form, the code or the ex
 
 ## Requirements
 
-macOS or Linux, with `sh`, `awk` and `git`, which both already have. On Linux, copying needs `wl-copy`, `xclip` or `xsel`. It's only been tested on macOS so far.
+- **macOS or Linux.** Agent Path only needs `sh` and `awk`, which both have.
+- **`git`**, for the git, permalink and diff extras. On a Mac, it comes with the Xcode command-line tools (`xcode-select --install`).
+- **On Linux, a clipboard tool:** `wl-copy` (Wayland), `xclip` or `xsel`.
+
+The tests pass on macOS, on Debian (dash and mawk, with gawk too) and on Alpine (BusyBox). Copying with `xclip` and `xsel` has been tested on Linux, but `wl-copy` hasn't, and neither has Zed on Linux.
 
 ## Development
 
 ```sh
 sh test/run.sh
+sh test/install.sh
 ```
 
-The tests run `bin/agentpath --print` with the `ZED_*` variables Zed sets, in a temporary git repository. To try the script by hand:
+`test/run.sh` runs `bin/agentpath --print` with the `ZED_*` variables Zed sets, in a temporary git repository. `test/install.sh` runs the installer against temporary Zed config folders. To try the script by hand:
 
 ```sh
-ZED_FILE=$PWD/README.md ZED_RELATIVE_FILE=README.md ZED_ROW=3 ZED_SELECTED_TEXT=Select bin/agentpath --print
+ZED_FILE=$PWD/README.md ZED_RELATIVE_FILE=README.md ZED_ROW=5 ZED_SELECTED_TEXT=Select bin/agentpath --print
 ```

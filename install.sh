@@ -31,16 +31,16 @@ else
   copy_key=ctrl-alt-c code_key=ctrl-alt-shift-k
 fi
 
-tasks_block() {
-  for task in "Copy Agent Path:copy" "Copy Agent Path with Code:code"; do
-    label=${task%:*} mode=${task#*:}
-    cat <<EOF
+task() {
+  cat <<EOF
   {
-    "label": "$label",
+    "label": "$1",
     "command": "$bin_dir/agentpath",
-    "args": ["$mode"],
+    "args": ["$2"],
     // Agents read the file from disk, so save it first to keep the line numbers right.
     "save": "current",
+    // Zed otherwise runs your shell with -i, which loads its startup files on every copy.
+    "shell": { "program": "/bin/sh" },
     "reveal": "never",
     "hide": "always",
     "show_summary": false,
@@ -50,22 +50,14 @@ tasks_block() {
     "env": {}
   },
 EOF
-  done
-  if [ "$(uname -s)" = Darwin ]; then
-    cat <<EOF
-  {
-    "label": "Send to pockagent",
-    "command": "$bin_dir/agentpath",
-    "args": ["pockagent"],
-    "save": "current",
-    "reveal": "never",
-    "hide": "always",
-    "show_summary": false,
-    "show_command": false,
-    "allow_concurrent_runs": true,
-    "env": {}
-  },
-EOF
+}
+
+tasks_block() {
+  task "Copy Agent Path" copy
+  task "Copy Agent Path with Code" code
+  # pockagent is a macOS app, so its task is only added where it's installed.
+  if [ -d /Applications/pockagent.app ] || [ -d "$HOME/Applications/pockagent.app" ]; then
+    task "Send to pockagent" pockagent
   fi
 }
 

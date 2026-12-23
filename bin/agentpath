@@ -283,6 +283,19 @@ function hunks_for(diff,   n, L, i, first, headers, out, keep, h, start, count) 
   return substr(out, 1, length(out) - 1)
 }
 
+# Whether the selected text starts on line s of the file. A selection of several lines can
+# start partway through its first line and end partway through its last.
+function at(s,   need, i, first, last) {
+  need = (PARTS > 1 && PART[PARTS] == "") ? PARTS - 1 : PARTS
+  if (s < 1 || s + need - 1 > n) return 0
+  if (PARTS == 1) return index(LINES[s], PART[1]) > 0
+  first = LINES[s]
+  if (length(PART[1]) > length(first) || substr(first, length(first) - length(PART[1]) + 1) != PART[1]) return 0
+  for (i = 2; i < PARTS; i++) if (LINES[s + i - 1] != PART[i]) return 0
+  last = PART[PARTS]
+  return last == "" || substr(LINES[s + PARTS - 1], 1, length(last)) == last
+}
+
 function template(key, dflt,   name) {
   name = "AGENTPATH_FORMAT_" key
   # Under the pockagent preset a template you set yourself still wins. Sent to pockagent,
@@ -328,18 +341,33 @@ BEGIN {
     HAS_RANGE = 1
   }
 
-  # The task saves the file first, so the lines on disk are the ones selected.
-  code = ""
+  n = 0
   if (HAS_RANGE) {
-    n = 0
     while ((getline line < file) > 0) {
-      if (++n < R_START) continue
-      if (n > R_END) break
       sub(/\r$/, "", line)
-      code = (n == R_START) ? line : code "\n" line
+      LINES[++n] = line
     }
     close(file)
   }
+
+  # Zed records the selection before the task saves the file, and formatting on save can move
+  # it. If the selected text is no longer where Zed said, use the nearest place it is.
+  if (selection != "" && n > 0) {
+    PARTS = split(selection, PART, "\n")
+    if (!at(R_START)) {
+      found = 0
+      for (d = 1; d <= n && !found; d++) {
+        if (at(R_START - d)) found = R_START - d
+        else if (at(R_START + d)) found = R_START + d
+      }
+      if (!found) exit 3
+      R_END += found - R_START
+      R_START = found
+    }
+  }
+
+  code = ""
+  for (i = R_START; HAS_RANGE && i <= R_END && i <= n; i++) code = (i == R_START) ? LINES[i] : code "\n" LINES[i]
 
   max = env("AGENTPATH_SNIPPET_MAX_LINES", "0") + 0
   root = env("ZED_WORKTREE_ROOT", "")
@@ -382,32 +410,35 @@ BEGIN {
     MODE == "code" || (!LINK && on("AGENTPATH_SNIPPET")))
   extra("DIFF", "\nUncommitted changes:\n{fence}diff\n{diff}\n{fence}", "diff", on("AGENTPATH_DIFF"))
 
+  # Output ends with a dot, so the shell keeps any newlines at the end.
   if (!LINK) {
-    printf "%s", OUT
+    printf "%s.", OUT
     exit
   }
-  query = "q=" encode(OUT, QUERY_SAFE)
+  # A blank line after the reference, so the composer is ready for the question.
+  text = OUT "\n\n"
+  # pockagent cuts a link text off past 20,000 characters. A longer text goes on a line after
+  # the link, for the shell to copy, and the link opens an empty chat.
+  long = length(text) > 20000
+  query = "q=" (long ? "" : encode(text, QUERY_SAFE))
   model = env("AGENTPATH_POCKAGENT_MODEL", "")
   if (model != "") query = query "&model=" encode(model, QUERY_SAFE)
   if (root != "" && !off("AGENTPATH_POCKAGENT_LINK_FOLDER")) query = query "&folder=" encode(root, QUERY_SAFE)
-  printf "pockagent://ask?%s", query
+  printf "pockagent://ask?%s%s.", query, (long ? "\n" text : "")
 }
 '
 
 # LC_ALL=C makes awk work in bytes, which the URL encoding needs.
 out=$(AP_MODE=$mode AP_COMMIT=$commit AP_BRANCH=$branch AP_REMOTE=$remote AP_REPO_PATH=$repo_path \
-  AP_DIFF=$diff LC_ALL=C awk "$program" </dev/null) || fail "Couldn't build the reference."
+  AP_DIFF=$diff LC_ALL=C awk "$program" </dev/null)
+case $? in
+  0) out=${out%.} ;;
+  3) fail "The file changed when Zed saved it, so the selection moved. Select the code and copy again." ;;
+  *) fail "Couldn't build the reference." ;;
+esac
 
 if [ "$print" = 1 ]; then
   printf '%s\n' "$out"
-  exit 0
-fi
-
-if [ "$mode" = pockagent ]; then
-  case $(uname -s) in
-    Darwin) open "$out" 2>/dev/null || fail "Couldn't open pockagent. Is it installed?" ;;
-    *) fail "pockagent is a macOS app." ;;
-  esac
   exit 0
 fi
 
@@ -432,6 +463,21 @@ copy() {
     nohup "$@" >/dev/null 2>&1
   fi
 }
+
+if [ "$mode" = pockagent ]; then
+  [ "$(uname -s)" = Darwin ] || fail "pockagent is a macOS app."
+  nl='
+'
+  link=${out%%"$nl"*}
+  if [ "$link" != "$out" ]; then
+    printf '%s' "${out#*"$nl"}" | copy || fail "Couldn't copy the text for pockagent."
+  fi
+  open "$link" 2>/dev/null || fail "Couldn't open pockagent. Is it installed?"
+  if [ "$link" != "$out" ]; then
+    notify "Agent Path" "That was too long for a pockagent link, so it was copied. Paste it into pockagent."
+  fi
+  exit 0
+fi
 
 printf '%s' "$out" | copy || fail "No clipboard tool found. Install wl-clipboard, xclip or xsel."
 
