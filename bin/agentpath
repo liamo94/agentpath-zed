@@ -1,0 +1,440 @@
+#!/bin/sh
+# Agent Path for Zed: copies `@src/app.ts lines 14-16` references for coding agents.
+#
+# Zed runs this from a task and passes the editor's state in ZED_* variables. ZED_ROW is the
+# first line of the newest selection and ZED_SELECTED_TEXT is its text, so the last line is
+# ZED_ROW plus the number of newlines in the text.
+
+VERSION=0.1.0
+
+usage() {
+  cat <<'EOF'
+Usage: agentpath [copy|code|pockagent] [--print]
+
+  copy       Copy a reference to the selected lines (default)
+  code       Copy the reference followed by the selected lines as a code block
+  pockagent  Open a new pockagent chat with the reference in it (macOS)
+
+  --print    Write to stdout instead of the clipboard
+
+Zed runs this from a task, which sets ZED_FILE, ZED_ROW, ZED_SELECTED_TEXT and the rest.
+Settings are AGENTPATH_* environment variables; see the README.
+EOF
+}
+
+mode=copy
+print=0
+for arg in "$@"; do
+  case $arg in
+    copy | code | pockagent) mode=$arg ;;
+    --print) print=1 ;;
+    -h | --help) usage; exit 0 ;;
+    -v | --version) echo "agentpath $VERSION"; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+notify() {
+  case $(uname -s) in
+    Darwin)
+      osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+        -e 'end run' "$1" "$2" >/dev/null 2>&1
+      ;;
+    *) command -v notify-send >/dev/null 2>&1 && notify-send "$1" "$2" ;;
+  esac
+}
+
+# The task's terminal is hidden, so an error printed there would go unseen.
+fail() {
+  printf 'agentpath: %s\n' "$1" >&2
+  [ "$print" = 1 ] || notify "Agent Path" "$1"
+  exit 1
+}
+
+[ -n "${ZED_FILE:-}" ] || fail "No file to reference. Run Agent Path from an editor showing a saved file."
+
+on() {
+  eval "value=\${AGENTPATH_$1-}"
+  case $value in 1 | true | TRUE | True | yes | on) return 0 ;; esac
+  return 1
+}
+
+# Whether a template refers to any of the given variables, so git is only run when needed.
+uses() {
+  for name in FORMAT_NO_SELECTION FORMAT_SINGLE_LINE FORMAT_MULTI_LINE SYMBOL_FORMAT GIT_FORMAT \
+    PERMALINK_FORMAT SNIPPET_FORMAT DIFF_FORMAT; do
+    eval "value=\${AGENTPATH_$name-}"
+    for var in "$@"; do
+      case $value in *"{$var}"*) return 0 ;; esac
+    done
+  done
+  return 1
+}
+
+commit='' branch='' remote='' repo_path='' diff=''
+dir=$(dirname -- "$ZED_FILE")
+want_permalink=0 want_diff=0
+{ on PERMALINK || uses permalink; } && want_permalink=1
+{ on DIFF || uses diff; } && want_diff=1
+
+if { [ $want_permalink = 1 ] || [ $want_diff = 1 ] || on GIT || uses branch commit shortCommit; } &&
+  command -v git >/dev/null 2>&1 &&
+  commit=$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null); then
+  branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || branch=detached
+  if [ $want_permalink = 1 ]; then
+    # The upstream's remote, else origin, else the first remote.
+    for name in "$(git -C "$dir" config "branch.$branch.remote" 2>/dev/null)" origin \
+      "$(git -C "$dir" remote 2>/dev/null | head -n 1)"; do
+      [ -n "$name" ] && remote=$(git -C "$dir" remote get-url "$name" 2>/dev/null) && break
+    done
+    repo_path=$(git -C "$dir" rev-parse --show-prefix)$(basename -- "$ZED_FILE")
+  fi
+  if [ $want_diff = 1 ]; then
+    diff=$(git -C "$dir" diff --no-color --no-ext-diff HEAD -- "$ZED_FILE" 2>/dev/null)
+  fi
+fi
+
+# Everything below runs in awk, which reads its inputs from ENVIRON. The program avoids single
+# quotes (\047 where it needs one) so it can live in this single-quoted string.
+program='
+function env(name, dflt) { return (name in ENVIRON) ? ENVIRON[name] : dflt }
+
+function on(name,   v) {
+  v = tolower(env(name, ""))
+  return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
+function off(name,   v) {
+  v = tolower(env(name, ""))
+  return v == "0" || v == "false" || v == "no" || v == "off"
+}
+
+# Literal replacement, so & and \ in the text mean nothing special.
+function replace(s, find, repl,   out, i) {
+  out = ""
+  while ((i = index(s, find)) > 0) {
+    out = out substr(s, 1, i - 1) repl
+    s = substr(s, i + length(find))
+  }
+  return out s
+}
+
+function repeat(c, n,   s) {
+  s = ""
+  while (n-- > 0) s = s c
+  return s
+}
+
+# Quotes paths with spaces so agents read them as one path.
+function quote_path(p) {
+  if (QUOTING == "never" || (QUOTING != "always" && p !~ /[ \t\n]/)) return p
+  return "\"" replace(p, "\"", "\\\"") "\""
+}
+
+# Replaces {name} with V[name]. Unknown names stay as written, so a typo shows up in the output.
+function render(t,   out, name) {
+  out = ""
+  while (match(t, /[{][A-Za-z0-9_]+[}]/)) {
+    name = substr(t, RSTART + 1, RLENGTH - 2)
+    out = out substr(t, 1, RSTART - 1) ((name in V) ? V[name] : substr(t, RSTART, RLENGTH))
+    t = substr(t, RSTART + RLENGTH)
+  }
+  return out t
+}
+
+# A backtick fence longer than any backtick run in the text, so the text cannot close it early.
+function fence_for(s,   longest) {
+  longest = 2
+  while (match(s, /`+/)) {
+    if (RLENGTH > longest) longest = RLENGTH
+    s = substr(s, RSTART + RLENGTH)
+  }
+  return repeat("`", longest + 1)
+}
+
+function truncate(text, max,   n, L, i, out, rest) {
+  if (max <= 0) return text
+  n = split(text, L, "\n")
+  if (n <= max) return text
+  out = L[1]
+  for (i = 2; i <= max; i++) out = out "\n" L[i]
+  rest = n - max
+  return out "\n... (" rest " more " (rest == 1 ? "line" : "lines") ")"
+}
+
+# Zed names languages for people ("C++", "Shell Script"); code fences want ids ("cpp", "bash").
+function fence_language(name,   k) {
+  k = tolower(name)
+  if (k == "plain text") return ""
+  if (k == "c++") return "cpp"
+  if (k == "c#") return "csharp"
+  if (k == "f#") return "fsharp"
+  if (k == "shell script") return "bash"
+  if (k == "objective-c") return "objc"
+  gsub(/[^a-z0-9_+-]/, "", k)
+  return k
+}
+
+# pockagent reads `@src/app.ts:14-16`, or `@"docs/my notes.md:3"` for a path with a space. It only
+# spots an unquoted mention with a / in it or lines after it, so a bare file name gets ./ in front.
+function mention(p,   lines) {
+  lines = HAS_RANGE ? ":" (R_START == R_END ? R_START : R_START "-" R_END) : ""
+  if (p ~ /[ \t\n]/) return "@\"" p lines "\""
+  if (index(p, "/") || index(p, "\\") || substr(p, 1, 1) == "~" || lines != "") return "@" p lines
+  return "@./" p
+}
+
+function encode(s, safe,   out, i, c) {
+  out = ""
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    out = out (c ~ safe ? c : sprintf("%%%02X", ORD[c]))
+  }
+  return out
+}
+
+# Turns a git remote (https, ssh:// or user@host:path) into the repository web address.
+function web_url(r,   scheme, rest, host, p) {
+  sub(/^[ \t]+/, "", r)
+  sub(/[ \t\r\n]+$/, "", r)
+  scheme = "https"
+  if (r ~ /^https?:\/\//) {
+    if (r ~ /^http:/) scheme = "http"
+    rest = r
+    sub(/^https?:\/\//, "", rest)
+    sub(/^[^@\/]+@/, "", rest)
+    # An http(s) port is part of the web address, so the host keeps it.
+    host = rest
+    sub(/\/.*/, "", host)
+  } else if (r ~ /^ssh:\/\//) {
+    rest = r
+    sub(/^ssh:\/\//, "", rest)
+    sub(/^[^@\/]+@/, "", rest)
+    host = rest
+    sub(/\/.*/, "", host)
+  } else if (r ~ /^([^@\/]+@)?[^:\/\\][^:\/\\]+:/ && r !~ /^[^:]*:\/\//) {
+    # The host must be longer than one character, so a Windows path (C:\repo) does not match.
+    rest = r
+    sub(/^[^@\/]+@/, "", rest)
+    host = rest
+    sub(/:.*/, "", host)
+  } else {
+    return ""
+  }
+  p = substr(rest, length(host) + 2)
+  if (r ~ /^ssh:\/\//) sub(/:[0-9]+$/, "", host)
+  sub(/\/+$/, "", p)
+  sub(/\.git$/, "", p)
+  if (host == "" || p == "") return ""
+  return scheme "://" host "/" p
+}
+
+# A link to the lines at this commit, in the host anchor style. Unknown hosts get GitHub style.
+function permalink(remote, commit, repo_path,   web, host, n, parts, i, file, multi) {
+  web = web_url(remote)
+  if (web == "" || commit == "" || repo_path == "") return ""
+  host = web
+  sub(/^https?:\/\//, "", host)
+  sub(/\/.*/, "", host)
+  n = split(repo_path, parts, "/")
+  file = ""
+  for (i = 1; i <= n; i++) file = file (i > 1 ? "/" : "") encode(parts[i], COMPONENT_SAFE)
+  multi = HAS_RANGE && R_START != R_END
+  if (host ~ /gitlab/)
+    return web "/-/blob/" commit "/" file (HAS_RANGE ? "#L" R_START (multi ? "-" R_END : "") : "")
+  if (host ~ /bitbucket/)
+    return web "/src/" commit "/" file (HAS_RANGE ? "#lines-" R_START (multi ? ":" R_END : "") : "")
+  return web "/blob/" commit "/" file (HAS_RANGE ? "#L" R_START (multi ? "-L" R_END : "") : "")
+}
+
+# Keeps the file headers and the hunks that touch the selected lines of the new file.
+# Without a range every hunk is kept.
+function hunks_for(diff,   n, L, i, first, headers, out, keep, h, start, count) {
+  sub(/\n$/, "", diff)
+  n = split(diff, L, "\n")
+  first = 0
+  for (i = 1; i <= n; i++) if (substr(L[i], 1, 2) == "@@") { first = i; break }
+  if (!first) return ""
+  headers = ""
+  for (i = 1; i < first; i++)
+    if (substr(L[i], 1, 4) == "--- " || substr(L[i], 1, 4) == "+++ ") headers = headers L[i] "\n"
+  out = ""
+  keep = 0
+  for (i = first; i <= n; i++) {
+    if (substr(L[i], 1, 2) == "@@") {
+      keep = !HAS_RANGE
+      h = L[i]
+      if (HAS_RANGE && sub(/^@@ -[0-9]+(,[0-9]+)? [+]/, "", h)) {
+        start = h
+        sub(/[^0-9].*$/, "", start)
+        count = 1
+        if (substr(h, length(start) + 1, 1) == ",") {
+          count = substr(h, length(start) + 2)
+          sub(/[^0-9].*$/, "", count)
+        }
+        if (count + 0 < 1) count = 1
+        keep = start + 0 <= R_END && start + count - 1 >= R_START
+      }
+    }
+    if (keep) out = out L[i] "\n"
+  }
+  if (out == "") return ""
+  out = headers out
+  return substr(out, 1, length(out) - 1)
+}
+
+function template(key, dflt,   name) {
+  name = "AGENTPATH_FORMAT_" key
+  # Under the pockagent preset a template you set yourself still wins. Sent to pockagent,
+  # mentions always do.
+  if (MENTIONS && (LINK || !(name in ENVIRON))) return "{mention}"
+  return env(name, dflt)
+}
+
+# An extra is left out when the variable it is about is empty.
+function extra(key, dflt, requires, include) {
+  if (include && V[requires] != "") OUT = OUT render(env("AGENTPATH_" key "_FORMAT", dflt))
+}
+
+BEGIN {
+  for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
+  COMPONENT_SAFE = "^[A-Za-z0-9_.!~*\047()-]$"
+  QUERY_SAFE = "^[A-Za-z0-9*._-]$"
+
+  MODE = ENVIRON["AP_MODE"]
+  LINK = MODE == "pockagent"
+  MENTIONS = LINK || env("AGENTPATH_PRESET", "default") == "pockagent"
+  QUOTING = env("AGENTPATH_PATH_QUOTING", "whenNeeded")
+
+  file = ENVIRON["ZED_FILE"]
+  relative = env("ZED_RELATIVE_FILE", "")
+  # A link chat may not be linked to this folder, and an absolute path resolves anywhere.
+  style = LINK ? "absolute" : env("AGENTPATH_PATH_STYLE", "relative")
+  unquoted = (style == "absolute" || relative == "") ? file : relative
+
+  selection = env("ZED_SELECTED_TEXT", "")
+  row = env("ZED_ROW", "1") + 0
+  HAS_RANGE = 0
+  if (selection != "") {
+    newlines = selection
+    newlines = gsub(/\n/, "", newlines)
+    R_START = row
+    R_END = row + newlines
+    # Selecting whole lines ends at the start of the next line, which is not part of the selection.
+    if (newlines > 0 && substr(selection, length(selection)) == "\n") R_END--
+    HAS_RANGE = 1
+  } else if (env("AGENTPATH_EMPTY_SELECTION", "file") == "line") {
+    R_START = R_END = row
+    HAS_RANGE = 1
+  }
+
+  # The task saves the file first, so the lines on disk are the ones selected.
+  code = ""
+  if (HAS_RANGE) {
+    n = 0
+    while ((getline line < file) > 0) {
+      if (++n < R_START) continue
+      if (n > R_END) break
+      sub(/\r$/, "", line)
+      code = (n == R_START) ? line : code "\n" line
+    }
+    close(file)
+  }
+
+  max = env("AGENTPATH_SNIPPET_MAX_LINES", "0") + 0
+  root = env("ZED_WORKTREE_ROOT", "")
+  workspace = root
+  sub(/\/+$/, "", workspace)
+  sub(/.*\//, "", workspace)
+  name = file
+  sub(/.*\//, "", name)
+  commit = ENVIRON["AP_COMMIT"]
+
+  V["path"] = quote_path(unquoted)
+  V["absolutePath"] = quote_path(file)
+  V["fileName"] = env("ZED_FILENAME", name)
+  V["workspace"] = workspace
+  V["language"] = fence_language(env("ZED_LANGUAGE", ""))
+  V["start"] = HAS_RANGE ? R_START : ""
+  V["end"] = HAS_RANGE ? R_END : ""
+  V["line"] = V["start"]
+  V["selection"] = truncate(selection, max)
+  V["code"] = truncate(code, max)
+  V["symbol"] = HAS_RANGE ? env("ZED_SYMBOL", "") : ""
+  V["branch"] = ENVIRON["AP_BRANCH"]
+  V["commit"] = commit
+  V["shortCommit"] = substr(commit, 1, 7)
+  V["permalink"] = permalink(ENVIRON["AP_REMOTE"], commit, ENVIRON["AP_REPO_PATH"])
+  V["diff"] = hunks_for(ENVIRON["AP_DIFF"])
+  V["fence"] = fence_for(V["code"] "\n" V["diff"])
+  V["mention"] = mention(unquoted)
+
+  if (!HAS_RANGE) t = template("NO_SELECTION", "@{path}")
+  else if (R_START == R_END) t = template("SINGLE_LINE", "@{path} line {line}")
+  else t = template("MULTI_LINE", "@{path} lines {start}-{end}")
+  OUT = render(t)
+
+  extra("SYMBOL", " (in {symbol})", "symbol", on("AGENTPATH_SYMBOL"))
+  extra("GIT", " (branch: {branch}, commit: {shortCommit})", "commit", on("AGENTPATH_GIT"))
+  extra("PERMALINK", "\n{permalink}", "permalink", on("AGENTPATH_PERMALINK"))
+  # pockagent attaches the lines a link mentions, so the code would be there twice.
+  extra("SNIPPET", "\n{fence}{language}\n{code}\n{fence}", "code",
+    MODE == "code" || (!LINK && on("AGENTPATH_SNIPPET")))
+  extra("DIFF", "\nUncommitted changes:\n{fence}diff\n{diff}\n{fence}", "diff", on("AGENTPATH_DIFF"))
+
+  if (!LINK) {
+    printf "%s", OUT
+    exit
+  }
+  query = "q=" encode(OUT, QUERY_SAFE)
+  model = env("AGENTPATH_POCKAGENT_MODEL", "")
+  if (model != "") query = query "&model=" encode(model, QUERY_SAFE)
+  if (root != "" && !off("AGENTPATH_POCKAGENT_LINK_FOLDER")) query = query "&folder=" encode(root, QUERY_SAFE)
+  printf "pockagent://ask?%s", query
+}
+'
+
+# LC_ALL=C makes awk work in bytes, which the URL encoding needs.
+out=$(AP_MODE=$mode AP_COMMIT=$commit AP_BRANCH=$branch AP_REMOTE=$remote AP_REPO_PATH=$repo_path \
+  AP_DIFF=$diff LC_ALL=C awk "$program" </dev/null) || fail "Couldn't build the reference."
+
+if [ "$print" = 1 ]; then
+  printf '%s\n' "$out"
+  exit 0
+fi
+
+if [ "$mode" = pockagent ]; then
+  case $(uname -s) in
+    Darwin) open "$out" 2>/dev/null || fail "Couldn't open pockagent. Is it installed?" ;;
+    *) fail "pockagent is a macOS app." ;;
+  esac
+  exit 0
+fi
+
+copy() {
+  if command -v pbcopy >/dev/null 2>&1; then
+    # pbcopy reads its input in the locale's encoding, so pin it to UTF-8.
+    LC_ALL=en_US.UTF-8 pbcopy
+  elif command -v clip.exe >/dev/null 2>&1; then
+    clip.exe
+  else
+    # wl-copy and xclip keep running to serve the clipboard. nohup keeps them alive when Zed
+    # closes the hidden task terminal.
+    if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
+      set -- wl-copy
+    elif command -v xclip >/dev/null 2>&1; then
+      set -- xclip -selection clipboard
+    elif command -v xsel >/dev/null 2>&1; then
+      set -- xsel --clipboard --input
+    else
+      return 1
+    fi
+    nohup "$@" >/dev/null 2>&1
+  fi
+}
+
+printf '%s' "$out" | copy || fail "No clipboard tool found. Install wl-clipboard, xclip or xsel."
+
+if on NOTIFY; then
+  notify "Agent Path" "Copied $(printf '%s\n' "$out" | head -n 1)"
+fi
