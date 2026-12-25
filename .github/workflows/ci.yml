@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The README supports macOS and Linux. On Ubuntu, /bin/sh is dash.
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh test/run.sh
+      - run: sh test/install.sh
+
+  # The README also says the tests pass on BusyBox's sh and awk.
+  busybox:
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    steps:
+      - run: apk add --no-cache git
+      - uses: actions/checkout@v4
+      - run: sh test/run.sh
+      - run: sh test/install.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck --version
+      - run: shellcheck bin/agentpath install.sh test/run.sh test/install.sh

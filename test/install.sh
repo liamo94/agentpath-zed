@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs install.sh against temporary Zed config folders and checks what it writes.
 # Usage: sh test/install.sh
+# `ok NAME $?` records the status of the check just before it, so $? after a [ ] is the point.
+# shellcheck disable=SC2319,SC2181
 
 cd "$(dirname "$0")/.." || exit 1
 WORK=$(mktemp -d)

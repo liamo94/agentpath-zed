@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs bin/agentpath with the ZED_* variables a Zed task would set and checks what it prints.
 # Usage: sh test/run.sh
+# $FILE and $LONG each hold several VAR=value words, split on purpose into separate arguments.
+# shellcheck disable=SC2086
 
 cd "$(dirname "$0")/.." || exit 1
 BIN=$PWD/bin/agentpath
@@ -8,6 +10,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 passed=0 failed=0
 
+# shellcheck disable=SC2046 # One variable name per word.
 unset $(env | sed -n 's/^\(AGENTPATH_[A-Z_]*\)=.*/\1/p')
 
 # check NAME EXPECTED [VAR=value ...] -- [agentpath args]
@@ -43,6 +46,7 @@ export function isExpired(session: Session): boolean {
 }
 EOF
 printf 'one\r\ntwo\r\nthree\r\n' >"$REPO/src/crlf.txt"
+# shellcheck disable=SC2016 # Literal backticks: a Markdown fence.
 printf 'a\n```js\nx\n```\nb\n' >"$REPO/docs/fences.md"
 printf 'notes\n' >"$REPO/docs/release notes.md"
 printf 'hi\n' >"$REPO/README.md"
@@ -68,7 +72,7 @@ check "partial lines" "@src/auth/session.ts lines 11-12" $FILE ZED_ROW=11 \
   "ZED_SELECTED_TEXT=session.expiresAt < Date.now();${nl}}" "$BIN" --print
 check "cursor line" "@src/auth/session.ts line 4" $FILE ZED_ROW=4 AGENTPATH_EMPTY_SELECTION=line "$BIN" --print
 check "absolute path" "@$F line 4" $FILE ZED_ROW=4 ZED_SELECTED_TEXT=login AGENTPATH_PATH_STYLE=absolute "$BIN" --print
-check "no worktree" "@$F" ZED_FILE=$F ZED_ROW=1 "$BIN" --print
+check "no worktree" "@$F" "ZED_FILE=$F" ZED_ROW=1 "$BIN" --print
 check "path with a space" '@"docs/release notes.md" line 1' "ZED_FILE=$REPO/docs/release notes.md" \
   "ZED_RELATIVE_FILE=docs/release notes.md" ZED_ROW=1 ZED_SELECTED_TEXT=notes "$BIN" --print
 check "always quote" '@"src/auth/session.ts"' $FILE ZED_ROW=1 AGENTPATH_PATH_QUOTING=always "$BIN" --print

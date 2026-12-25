@@ -55,6 +55,7 @@ fail() {
 
 on() {
   eval "value=\${AGENTPATH_$1-}"
+  # shellcheck disable=SC2154 # value is set by the eval above.
   case $value in 1 | true | TRUE | True | yes | on) return 0 ;; esac
   return 1
 }
@@ -96,6 +97,7 @@ fi
 
 # Everything below runs in awk, which reads its inputs from ENVIRON. The program avoids single
 # quotes (\047 where it needs one) so it can live in this single-quoted string.
+# shellcheck disable=SC2016 # The $ signs are awk's, not the shell's.
 program='
 function env(name, dflt) { return (name in ENVIRON) ? ENVIRON[name] : dflt }
 
