@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}${{ matrix.awk && format(', {0}', matrix.awk) || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The README supports macOS and Linux, and says the tests pass on Debian's dash with mawk
+        # and with gawk. On Ubuntu, /bin/sh is dash.
+        include:
+          - os: ubuntu-latest
+            awk: mawk
+          - os: ubuntu-latest
+            awk: gawk
+          - os: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use ${{ matrix.awk }} as awk
+        if: matrix.awk
+        run: |
+          command -v "$AWK" >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q "$AWK"; }
+          mkdir -p "$RUNNER_TEMP/awk"
+          ln -s "$(command -v "$AWK")" "$RUNNER_TEMP/awk/awk"
+          echo "$RUNNER_TEMP/awk" >> "$GITHUB_PATH"
+        env:
+          AWK: ${{ matrix.awk }}
+      - if: matrix.awk
+        run: readlink -f "$(command -v awk)"
+      - run: sh test/run.sh
+      - run: sh test/install.sh
+
+  # The README also says the tests pass on BusyBox's sh and awk.
+  busybox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: alpine:3.25
+    steps:
+      # python3 lets test/install.sh check the JSON it writes, which it skips without python3.
+      - run: apk add --no-cache git python3
+      - uses: actions/checkout@v7
+      - run: sh test/run.sh
+      - run: sh test/install.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_TARBALL: shellcheck-v0.12.0.linux.x86_64.tar.xz
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned, so CI agrees with a local run. The runner's own copy changes with the image, and
+      # 0.11 flags `sh -c '"$0" ...'` in test/run.sh where 0.12 doesn't.
+      - name: Install shellcheck ${{ env.SHELLCHECK_VERSION }}
+        run: |
+          curl -fsSLO "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/$SHELLCHECK_TARBALL"
+          echo "$SHELLCHECK_SHA256  $SHELLCHECK_TARBALL" | sha256sum -c -
+          tar -xJf "$SHELLCHECK_TARBALL"
+          echo "$PWD/shellcheck-v$SHELLCHECK_VERSION" >> "$GITHUB_PATH"
+      - run: shellcheck --version
+      - run: shellcheck bin/agentpath install.sh test/run.sh test/install.sh
